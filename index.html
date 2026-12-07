@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Pengu Builder</title>
+  <style>
+    body {
+      margin: 0;
+      background: #131b29;
+      color: #e6dfd5;
+      font-family: Georgia, serif;
+      overflow: hidden;
+    }
+    canvas { display: block; }
+    .hud, .controls {
+      position: fixed;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      pointer-events: none;
+    }
+    .hud { top: 16px; justify-content: space-between; font-size: 14px; }
+    .controls { bottom: 16px; justify-content: center; pointer-events: auto; }
+    .box, button {
+      background: rgba(20, 29, 44, 0.85);
+      color: #e6dfd5;
+      border: 1px solid rgba(230, 223, 213, 0.25);
+      padding: 7px 12px;
+      font-family: Georgia, serif;
+      font-size: 13px;
+    }
+    .sub { color: #b7c4d6; font-style: italic; margin-top: 3px; display: block; }
+    button { cursor: pointer; }
+    button:hover { background: #2a3c57; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="box">
+      <strong>Pengu Builder</strong>
+      <span class="sub" id="eventText">Night is quiet. Keep fire & snow balanced.</span>
+    </div>
+    <div class="box">
+      <span id="stats">Colony: 1 | Snow: 100% | Fire: 80% | Gust: 0</span>
+      <span class="sub" id="goalText">Goal: Customize your penguin (0/3)</span>
+    </div>
+  </div>
+
+  <canvas id="scene"></canvas>
+
+  <div class="controls">
+    <button onclick="cycle('body', 3)">Body</button>
+    <button onclick="cycle('scarf', 5)">Scarf</button>
+    <button onclick="cycle('hat', 5)">Hat</button>
+    <button onclick="cycle('item', 4)">Item</button>
+    <button onclick="tendFire()">Tend Fire</button>
+    <button onclick="moreSnow()">Call Snow</button>
+    <button onclick="shakeWind()">Shake Wind</button>
+    <button id="musicBtn" onclick="toggleMusic()">Music: Off</button>
+  </div>
+
+<script>
+  const canvas = document.getElementById("scene");
+  const ctx = canvas.getContext("2d");
+  const stats = document.getElementById("stats");
+  const goalText = document.getElementById("goalText");
+  const eventText = document.getElementById("eventText");
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const resize = () => { canvas.width = innerWidth; canvas.height = innerHeight; };
+  addEventListener("resize", resize);
+  resize();
+
+  const pengu = { body: 0, scarf: 1, hat: 1, item: 0 };
+  let snow = 100, fire = 80, wind = 0, gust = 0, snowBoost = 0, frames = 0;
+  let edits = 0, goalStep = 0, coldSnap = 0;
+  const melts = [], mounds = [], colony = [], drifts = [];
+  const scarfColors = [null, "#a84448", "#4d7c6f", "#5b7fa6", "#c4933f"];
+
+  const windLabel = () => {
+    const w = Math.abs(wind + gust);
+    return w < 0.35 ? "calm" : w < 0.9 ? "breezy" : "gale";
+  };
+
+  function cycle(part, max) {
+    pengu[part] = (pengu[part] + 1) % max;
+    edits++;
+    checkGoals();
+  }
+
+  function tendFire() {
+    fire = Math.min(100, fire + 26);
+    eventText.textContent = "Fresh wood settles into the embers.";
+    checkGoals();
+  }
+
+  function moreSnow() {
+    snowBoost = 180;
+    snow = Math.min(100, snow + 12);
+    if (mounds.length < 8) {
+      mounds.push({ x: canvas.width * (0.15 + Math.random() * 0.7), w: 36 + Math.random() * 24, h: 12 });
+    }
+    eventText.textContent = "Soft snow gathers across the clearing.";
+    checkGoals();
+  }
+
+  function shakeWind() {
+    gust = (Math.random() > 0.5 ? 1 : -1) * (1.1 + Math.random() * 0.8);
+    fire = Math.max(5, fire - 10);
+    drifts.push({
+      x: canvas.width * (0.2 + Math.random() * 0.6),
+      y: canvas.height * 0.74 + 14 + Math.random() * 35,
+      r: 14
+    });
+    eventText.textContent = "A sharp gust blows in — click snowdrifts to clear them.";
+  }
+
+  function checkGoals() {
+    if (goalStep === 0) {
+      goalText.textContent = `Goal: Customize your penguin (${Math.min(edits, 3)}/3)`;
+      if (edits >= 3) goalStep++;
+    }
+    if (goalStep === 1) {
+      const total = 1 + colony.length;
+      goalText.textContent = `Goal: Grow the colony to 5 (${total}/5)`;
+      if (total >= 5) goalStep++;
+    }
+    if (goalStep === 2) {
+      goalText.textContent = `Goal: Clear 3 wind drifts (${Math.max(0, 3 - drifts.length)} left? click drifts)`;
+      if (edits >= 5 && 1 + colony.length >= 4) goalStep++;
+    }
+    if (goalStep === 2) {
+      goalText.textContent = `Goal: Warm the fire above 85% (${Math.round(fire)}%)`;
+      if (fire >= 85) goalStep++;
+    }
+    if (goalStep === 3) {
+      goalText.textContent = `Goal: Reach 100% snow cover (${Math.round(snow)}%)`;
+      if (snow >= 100) goalStep++;
+    }
+    if (goalStep >= 4) {
+      goalText.textContent = "Colony thriving — shape the night as you like";
+    }
+  }
+
+  addEventListener("mousemove", e => { wind = (e.clientX / canvas.width - 0.5) * 1.4; });
+
+  addEventListener("click", e => {
+    if (e.target.tagName === "BUTTON") return;
+    // Check if clicking a drift first
+    for (let i = drifts.length - 1; i >= 0; i--) {
+      const d = drifts[i];
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < d.r + 14) {
+        drifts.splice(i, 1);
+        fire = Math.min(100, fire + 6);
+        eventText.textContent = "Drift cleared — warmth rises slightly.";
+        return;
+      }
+    }
+    if (e.clientY > canvas.height * 0.72) {
+      melts.push({ x: e.clientX, r: 22, alpha: 0.7 });
+      snow = Math.max(10, snow - 4);
+      checkGoals();
+    }
+  });
+
+  const flakes = Array.from({ length: reducedMotion ? 45 : 210 }, () => ({
+    x: Math.random() * canvas.width,
+    y: Math.random() * canvas.height,
+    r: 1 + Math.random() * 2.6,
+    sway: Math.random() * 6.28
+  }));
+
+  let audioCtx, timer, playing = false, step = 0;
+  const notes = [293.66, 349.23, 440, 392, 349.23, 329.63, 293.66, 220];
+
+  function playNote(freq) {
+    if (!audioCtx || !playing) return;
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(0.035, t + 0.25);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + 1.7);
+  }
+
+  function toggleMusic() {
+    playing = !playing;
+    document.getElementById("musicBtn").textContent = playing ? "Music: On" : "Music: Off";
+    clearInterval(timer);
+    if (!playing) return;
+    audioCtx = audioCtx || new (AudioContext || webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const next = () => playNote(notes[step++ % notes.length]);
+    next();
+    timer = setInterval(next, 1350);
+  }
+
+  function drawPenguin(x, y, scale, p) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+
+    if (p.body === 2) {
+      ctx.fillStyle = "#e3e8ee";
+      ctx.beginPath();
+      ctx.arc(0, 30, 56, 0, Math.PI * 2);
+      ctx.arc(0, -38, 40, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const w = p.body === 1 ? 70 : 54;
+      ctx.fillStyle = "#222c3c";
+      ctx.beginPath();
+      ctx.ellipse(0, 8, w, 78, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ebe6de";
+      ctx.beginPath();
+      ctx.ellipse(0, 16, w * 0.7, 58, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (p.scarf > 0) {
+      ctx.fillStyle = scarfColors[p.scarf];
+      ctx.fillRect(-40, -22, 80, 15);
+      ctx.fillRect(14, -10, 14, 38);
+    }
+
+    ctx.fillStyle = p.body === 2 ? "#222c3c" : "#fff";
+    ctx.beginPath();
+    ctx.arc(-15, -48, 5, 0, Math.PI * 2);
+    ctx.arc(15, -48, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#c98236";
+    ctx.beginPath();
+    ctx.moveTo(-9, -37); ctx.lineTo(9, -37); ctx.lineTo(0, -24);
+    ctx.fill();
+
+    if (p.hat === 1) {
+      ctx.fillStyle = "#9e3b40";
+      ctx.beginPath(); ctx.moveTo(-34, -68); ctx.lineTo(34, -68); ctx.lineTo(10, -112); ctx.fill();
+      ctx.fillStyle = "#ebe6de"; ctx.fillRect(-38, -74, 76, 10);
+    } else if (p.hat === 2) {
+      ctx.fillStyle = "#48688a";
+      ctx.beginPath(); ctx.arc(0, -68, 32, Math.PI, 0); ctx.fill();
+    } else if (p.hat === 3) {
+      ctx.fillStyle = "#263040";
+      ctx.fillRect(-36, -74, 72, 7); ctx.fillRect(-22, -108, 44, 34);
+    } else if (p.hat === 4) {
+      ctx.strokeStyle = "#a84448"; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(0, -48, 38, Math.PI, 0); ctx.stroke();
+      ctx.fillStyle = "#a84448";
+      ctx.beginPath(); ctx.arc(-38, -48, 10, 0, Math.PI * 2); ctx.arc(38, -48, 10, 0, Math.PI * 2); ctx.fill();
+    }
+
+    if (p.item === 1) {
+      ctx.strokeStyle = "#8a99ad"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-58, 10); ctx.lineTo(-58, 30); ctx.stroke();
+      ctx.fillStyle = "rgba(242, 193, 102, 0.35)";
+      ctx.beginPath(); ctx.arc(-58, 40, 22, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#f2c166";
+      ctx.fillRect(-65, 30, 14, 18);
+    } else if (p.item === 2) {
+      ctx.fillStyle = "#6c91b5";
+      ctx.beginPath(); ctx.ellipse(-62, 22, 16, 7, -0.3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-76, 26); ctx.lineTo(-86, 20); ctx.lineTo(-82, 32); ctx.fill();
+    } else if (p.item === 3) {
+      ctx.fillStyle = "#9e3b40";
+      ctx.fillRect(-68, 16, 16, 18);
+      ctx.strokeStyle = "#ebe6de"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-63, 10); ctx.lineTo(-63, 3); ctx.moveTo(-57, 10); ctx.lineTo(-57, 4); ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function loop(time) {
+    frames++;
+    gust *= 0.985;
+    const totalWind = wind + gust;
+    const groundY = canvas.height * 0.74;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = "#cfd8e3";
+    ctx.fillRect(0, groundY, canvas.width, canvas.height - groundY);
+
+    for (let i = mounds.length - 1; i >= 0; i--) {
+      const m = mounds[i];
+      ctx.fillStyle = "#dce4ee";
+      ctx.beginPath();
+      ctx.ellipse(m.x, groundY + 4, m.w, m.h, 0, Math.PI, 0);
+      ctx.fill();
+      m.h -= 0.015;
+      if (m.h <= 0.5) mounds.splice(i, 1);
+    }
+
+    for (let i = melts.length - 1; i >= 0; i--) {
+      const m = melts[i];
+      ctx.fillStyle = `rgba(68, 92, 122, ${m.alpha})`;
+      ctx.beginPath();
+      ctx.ellipse(m.x, groundY + 28, m.r, m.r * 0.3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if ((m.alpha -= 0.0015) <= 0) melts.splice(i, 1);
+    }
+
+    // Wind drifts to click away
+    for (const d of drifts) {
+      ctx.fillStyle = "#e8eff7";
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, Math.PI, 0);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(72, 104, 138, 0.45)";
+      ctx.stroke();
+    }
+
+    const fx = canvas.width * 0.5 + 115, fy = groundY + 28;
+    const glow = ctx.createRadialGradient(fx, fy - 8, 2, fx, fy - 8, 45 + fire * 0.5 + Math.sin(time / 200) * 3);
+    glow.addColorStop(0, "rgba(235, 145, 65, 0.35)");
+    glow.addColorStop(1, "rgba(235, 145, 65, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(fx, fy - 8, 80, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#d97a34";
+    ctx.beginPath(); ctx.arc(fx, fy - 6, 10 + fire * 0.08, 0, Math.PI * 2); ctx.fill();
+
+    for (const p of colony) {
+      if (!reducedMotion) p.x += Math.sin(time / 1200 + p.seed) * 0.45 + totalWind * 0.12;
+      drawPenguin(p.x, groundY + 18, 0.42, p.parts);
+    }
+    drawPenguin(canvas.width * 0.5, groundY + 6, 1, pengu);
+
+    if (frames % 60 === 0) {
+      if (coldSnap > 0) coldSnap--;
+      const cooling = coldSnap > 0 ? 2.2 : 1.1;
+      fire = Math.max(10, fire - cooling);
+      snow = Math.min(100, snow + (snowBoost > 0 ? 1.6 : 0.25));
+
+      if (Math.random() < 0.08 && drifts.length < 4) {
+        drifts.push({
+          x: canvas.width * (0.15 + Math.random() * 0.7),
+          y: groundY + 14 + Math.random() * 35,
+          r: 14
+        });
+        eventText.textContent = "Snowdrift formed — click it to clear.";
+      } else if (Math.random() < 0.06) {
+        coldSnap = 6;
+        eventText.textContent = "A cold spell passes through — fire cools faster.";
+      }
+
+      if (colony.length < 12 && snow > 55 && fire > 40 && Math.random() < 0.26) {
+        colony.push({
+          x: canvas.width * (0.2 + Math.random() * 0.6),
+          seed: Math.random() * 10,
+          parts: { body: 0, scarf: 1 + Math.floor(Math.random() * 4), hat: 0, item: 0 }
+        });
+        eventText.textContent = "A new penguin joins near the fire.";
+      }
+
+      stats.textContent = `Colony: ${1 + colony.length} | Snow: ${Math.round(snow)}% | Fire: ${Math.round(fire)}% | Wind: ${windLabel()}`;
+      checkGoals();
+    }
+
+    const speed = (reducedMotion ? 0.2 : 0.75) * (snowBoost > 0 ? 1.7 : 1) * (1 + Math.abs(gust) * 0.4);
+    if (snowBoost > 0) snowBoost--;
+
+    ctx.fillStyle = "rgba(245, 247, 250, 0.85)";
+    for (const f of flakes) {
+      f.y += f.r * 0.5 * speed;
+      f.x += (Math.sin(time / 1200 + f.sway) * 0.3 + totalWind) * speed;
+      if (f.y > canvas.height) { f.y = -4; f.x = Math.random() * canvas.width; }
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.fill();
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+</script>
+</body>
+</html>
